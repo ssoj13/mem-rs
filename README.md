@@ -43,6 +43,11 @@ Every call is `async` and offloads its blocking SQLite work with
 `spawn_blocking`, so it never stalls a caller's reactor: `put`, `get`, `search`,
 `update`, `link`, `get_summary`.
 
+An **empty query lists rather than searches** - every record the scope, type,
+tag and visibility filters allow, newest first. That is how a caller asks "what
+is remembered here"; a surface that would rather not offer an unfiltered list
+can refuse an empty query before calling.
+
 ## Notes
 
 - `rusqlite` is built with `bundled`, so SQLite compiles from source: nothing to

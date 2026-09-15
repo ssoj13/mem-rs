@@ -215,15 +215,23 @@ impl Database {
 
     fn search(&self, req: SearchRequest, access_mode: MemoryAccessMode) -> Result<SearchResponse> {
         let query = req.query.trim();
-        if query.is_empty() {
-            bail!("Search query cannot be empty");
-        }
 
         let conn = self
             .pool
             .get()
             .context("Failed to get database connection")?;
-        let like = format!("%{}%", query.to_ascii_lowercase());
+        // An empty query lists rather than searches: every record the scope,
+        // type, tag and visibility filters allow, newest first. That is how a
+        // caller asks "what is remembered here" - oh-my-harness injects the
+        // workspace level at session start - and it needs no second code path,
+        // since the paging below already bounds the result either way. A
+        // surface that would rather not offer an unfiltered list can still
+        // refuse an empty query before calling; filesystem-mcp-rs does.
+        let like = if query.is_empty() {
+            "%".to_string()
+        } else {
+            format!("%{}%", query.to_ascii_lowercase())
+        };
         let limit = req.limit.clamp(1, 100);
 
         // The item-type / visibility / tag / access filters run in Rust
@@ -881,6 +889,87 @@ mod tests {
             environment: Some("local".to_string()),
             impersonated_user_id: None,
         }
+    }
+
+    /// An empty query lists instead of searching: it is how a caller asks what
+    /// is remembered at a level, and the type, tag and visibility filters still
+    /// apply.
+    #[tokio::test]
+    async fn empty_query_lists_the_scope() {
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("memory2.db");
+        let store = SqliteMemoryStore::new(path, MemoryAccessMode::AllowAll).expect("store");
+        let scope = scope();
+        let actor = actor();
+
+        let item = |title: &str, visibility: Visibility| MemoryItemInput {
+            item_type: MemoryItemType::Fact,
+            title: Some(title.to_string()),
+            summary_text: Some(title.to_string()),
+            content_json: serde_json::json!({}),
+            visibility,
+            status: None,
+            tags: Vec::new(),
+            owner_actor_id: None,
+            source_kind: None,
+            source_ref: None,
+            confidence: None,
+            expires_at: None,
+            supersedes_id: None,
+        };
+
+        for (title, visibility) in [
+            ("first", Visibility::Workspace),
+            ("second", Visibility::Workspace),
+            ("session only", Visibility::Session),
+        ] {
+            store
+                .put(PutRequest {
+                    scope: scope.clone(),
+                    actor: actor.clone(),
+                    item: item(title, visibility),
+                })
+                .await
+                .expect("put");
+        }
+
+        let listed = store
+            .search(SearchRequest {
+                scope: scope.clone(),
+                actor: actor.clone(),
+                query: String::new(),
+                item_types: Vec::new(),
+                tags: Vec::new(),
+                visibility: vec![Visibility::Workspace],
+                limit: 10,
+            })
+            .await
+            .expect("list");
+
+        // The session-scoped record is filtered out by the visibility filter,
+        // not by the query.
+        assert_eq!(listed.items.len(), 2);
+        assert!(
+            listed
+                .items
+                .iter()
+                .all(|found| found.visibility == Visibility::Workspace)
+        );
+
+        // Whitespace is the same as empty, since the query is trimmed.
+        let blank = store
+            .search(SearchRequest {
+                scope,
+                actor,
+                query: "   ".to_string(),
+                item_types: Vec::new(),
+                tags: Vec::new(),
+                visibility: Vec::new(),
+                limit: 10,
+            })
+            .await
+            .expect("list");
+        assert_eq!(blank.items.len(), 3);
     }
 
     #[tokio::test]
