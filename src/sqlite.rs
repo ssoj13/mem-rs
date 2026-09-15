@@ -11,6 +11,7 @@ use tokio::task;
 use uuid::Uuid;
 
 use crate::types::{
+    DeleteRequest, DeleteResponse,
     ActorContext, ActorType, GetRequest, GetResponse, GetSummaryRequest, GetSummaryResponse,
     LinkRequest, LinkResponse, MemoryAccessMode, MemoryItem, MemoryItemInput, MemoryItemType,
     MemoryRelation, PutRequest, PutResponse, ScopeRef, SearchRequest, SearchResponse,
@@ -154,6 +155,15 @@ impl SqliteMemoryStore {
     pub async fn put(&self, req: PutRequest) -> Result<PutResponse> {
         let db = self.db.clone();
         task::spawn_blocking(move || db.put(req))
+            .await
+            .context("Task panicked")?
+    }
+
+    /// Forget records. Soft: they stop being readable, the rows remain.
+    pub async fn delete(&self, req: DeleteRequest) -> Result<DeleteResponse> {
+        let db = self.db.clone();
+        let access_mode = self.access_mode;
+        task::spawn_blocking(move || db.delete(req, access_mode))
             .await
             .context("Task panicked")?
     }
@@ -404,6 +414,42 @@ impl Database {
         )?;
 
         Ok(PutResponse { id })
+    }
+
+    /// Mark records deleted, one authorization check each.
+    ///
+    /// Soft by design: `deleted_at` is already part of every read's `WHERE`, so
+    /// setting it is enough to make a record stop answering, and the row stays
+    /// for anyone auditing what was once believed.
+    fn delete(&self, req: DeleteRequest, access_mode: MemoryAccessMode) -> Result<DeleteResponse> {
+        let conn = self
+            .pool
+            .get()
+            .context("Failed to get database connection")?;
+        let now = now_rfc3339()?;
+        let mut deleted = Vec::new();
+
+        for id in req.ids {
+            // Absent or already deleted: nothing to do, and not an error - a
+            // caller forgetting something is rarely sure it is still there.
+            let Some(existing) = read_item_by_id(&conn, &req.scope, id)? else {
+                continue;
+            };
+            if !can_write_item(&existing, &req.actor, access_mode) {
+                bail!("Actor is not allowed to delete memory item {id}");
+            }
+
+            let affected = conn.execute(
+                "UPDATE memory_items SET deleted_at = ?1, updated_at = ?1
+                 WHERE id = ?2 AND deleted_at IS NULL",
+                params![now, id.to_string()],
+            )?;
+            if affected > 0 {
+                deleted.push(id);
+            }
+        }
+
+        Ok(DeleteResponse { deleted })
     }
 
     fn update(&self, req: UpdateRequest, access_mode: MemoryAccessMode) -> Result<UpdateResponse> {
@@ -851,11 +897,13 @@ fn has_item_control(item: &MemoryItem, actor: &ActorContext) -> bool {
 mod tests {
     use tempfile::tempdir;
 
+    use uuid::Uuid;
+
     use super::SqliteMemoryStore;
     use crate::types::{
-        ActorContext, ActorType, GetRequest, GetSummaryRequest, LinkRequest, MemoryAccessMode,
-        MemoryItemInput, MemoryItemType, MemoryRelationInput, PutRequest, ScopeRef, SearchRequest,
-        SummaryRef, UpdateRequest, Visibility,
+        ActorContext, ActorType, DeleteRequest, GetRequest, GetSummaryRequest, LinkRequest,
+        MemoryAccessMode, MemoryItemInput, MemoryItemType, MemoryRelationInput, PutRequest,
+        ScopeRef, SearchRequest, SummaryRef, UpdateRequest, Visibility,
     };
 
     fn scope() -> ScopeRef {
@@ -889,6 +937,88 @@ mod tests {
             environment: Some("local".to_string()),
             impersonated_user_id: None,
         }
+    }
+
+    /// A forgotten record must disappear from every read, since that is the
+    /// whole point - and the row must remain, so what was once believed can
+    /// still be audited.
+    #[tokio::test]
+    async fn deleted_records_stop_answering() {
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("memory2.db");
+        let store = SqliteMemoryStore::new(path, MemoryAccessMode::AllowAll).expect("store");
+        let scope = scope();
+        let actor = actor();
+
+        let put = store
+            .put(PutRequest {
+                scope: scope.clone(),
+                actor: actor.clone(),
+                item: MemoryItemInput {
+                    item_type: MemoryItemType::Fact,
+                    title: Some("Outdated".to_string()),
+                    summary_text: Some("no longer true".to_string()),
+                    content_json: serde_json::json!({}),
+                    visibility: Visibility::Workspace,
+                    status: None,
+                    tags: Vec::new(),
+                    owner_actor_id: None,
+                    source_kind: None,
+                    source_ref: None,
+                    confidence: None,
+                    expires_at: None,
+                    supersedes_id: None,
+                },
+            })
+            .await
+            .expect("put");
+
+        let deleted = store
+            .delete(DeleteRequest {
+                scope: scope.clone(),
+                actor: actor.clone(),
+                ids: vec![put.id],
+            })
+            .await
+            .expect("delete");
+        assert_eq!(deleted.deleted, vec![put.id]);
+
+        // Gone from listing, from search and from a direct get.
+        let listed = store
+            .search(SearchRequest {
+                scope: scope.clone(),
+                actor: actor.clone(),
+                query: String::new(),
+                item_types: Vec::new(),
+                tags: Vec::new(),
+                visibility: Vec::new(),
+                limit: 10,
+            })
+            .await
+            .expect("list");
+        assert!(listed.items.is_empty());
+
+        let got = store
+            .get(GetRequest {
+                scope: scope.clone(),
+                actor: actor.clone(),
+                ids: vec![put.id],
+            })
+            .await
+            .expect("get");
+        assert!(got.items.is_empty());
+
+        // Forgetting twice, or forgetting something that never existed, is not
+        // an error - a caller is rarely sure it is still there.
+        let again = store
+            .delete(DeleteRequest {
+                scope,
+                actor,
+                ids: vec![put.id, Uuid::new_v4()],
+            })
+            .await
+            .expect("delete again");
+        assert!(again.deleted.is_empty());
     }
 
     /// An empty query lists instead of searching: it is how a caller asks what

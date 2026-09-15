@@ -39,6 +39,7 @@ pub mod types;
 
 pub use sqlite::SqliteMemoryStore;
 pub use types::{
+    DeleteRequest, DeleteResponse,
     ActorContext, ActorType, GetRequest, GetResponse, GetSummaryRequest, GetSummaryResponse,
     LinkRequest, LinkResponse, MemoryAccessMode, MemoryItem, MemoryItemInput, MemoryItemType,
     MemoryRelation, MemoryRelationInput, PutRequest, PutResponse, ScopeRef, SearchRequest,

@@ -321,6 +321,27 @@ pub struct PutResponse {
     pub id: Uuid,
 }
 
+/// Forget records.
+///
+/// Soft: the row keeps its history and stops being readable, since every read
+/// already requires `deleted_at IS NULL`. Nothing here erases what a record
+/// said, only stops it being answered with.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteRequest {
+    pub scope: ScopeRef,
+    pub actor: ActorContext,
+    pub ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteResponse {
+    /// Records actually forgotten. An id already gone is not counted and not an
+    /// error: forgetting is what a caller does when unsure.
+    pub deleted: Vec<Uuid>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateRequest {
