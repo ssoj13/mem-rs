@@ -1,0 +1,40 @@
+[package]
+name = "mem-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Typed, scoped agent memory on SQLite: facts, decisions and episodes with visibility levels, relations and search."
+license = "MIT"
+repository = "https://github.com/ssoj13/mem-rs"
+keywords = ["memory", "agent", "llm", "sqlite", "mcp"]
+categories = ["database", "caching"]
+readme = "README.md"
+
+# Descriptive library root rather than the default lib.rs.
+[lib]
+name = "mem_rs"
+path = "src/mem.rs"
+
+[dependencies]
+anyhow = "1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Schemas travel with the types so any MCP or HTTP surface can expose them
+# without redescribing the model.
+schemars = { version = "1.2", features = ["derive"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+# `bundled` compiles SQLite from source: one fewer thing for a consumer to have
+# installed, at the cost of needing a C compiler to build.
+rusqlite = { version = "0.40", features = ["bundled"] }
+# r2d2 gives the generic pool; the rusqlite-specific manager is this crate's own
+# `SqliteManager`. `r2d2_sqlite` is deliberately absent - it pins rusqlite to
+# ^0.39 and would block the 0.40 line.
+r2d2 = "0.8"
+# Store calls are sync; `spawn_blocking` keeps them off an async caller's
+# reactor thread.
+tokio = { version = "1", features = ["rt"] }
+
+[dev-dependencies]
+# Each test gets its own database file rather than sharing one.
+tempfile = "3.27"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
