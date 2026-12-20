@@ -11,11 +11,10 @@ use tokio::task;
 use uuid::Uuid;
 
 use crate::types::{
-    DeleteRequest, DeleteResponse,
-    ActorContext, ActorType, GetRequest, GetResponse, GetSummaryRequest, GetSummaryResponse,
-    LinkRequest, LinkResponse, MemoryAccessMode, MemoryItem, MemoryItemInput, MemoryItemType,
-    MemoryRelation, PutRequest, PutResponse, ScopeRef, SearchRequest, SearchResponse,
-    UpdateRequest, UpdateResponse, Visibility,
+    ActorContext, ActorType, DeleteRequest, DeleteResponse, GetRequest, GetResponse,
+    GetSummaryRequest, GetSummaryResponse, LinkRequest, LinkResponse, MemoryAccessMode, MemoryItem,
+    MemoryItemInput, MemoryItemType, MemoryRelation, PutRequest, PutResponse, ScopeRef,
+    SearchRequest, SearchResponse, UpdateRequest, UpdateResponse, Visibility,
 };
 
 const ITEM_COLS: &str = "id, tenant_id, app_id, workspace_id, topic_id, session_id, run_id, item_type, title, summary_text, content_json, visibility, status, tags_json, created_by_actor_id, owner_actor_id, source_kind, source_ref, confidence, expires_at, supersedes_id, created_at, updated_at, deleted_at";
@@ -921,8 +920,8 @@ mod tests {
         ActorContext {
             actor_id: "test-actor".to_string(),
             actor_type: ActorType::Agent,
-            tenant_user_id: Some("user_joss".to_string()),
-            host_user: Some("joss1".to_string()),
+            tenant_user_id: Some("user_alice".to_string()),
+            host_user: Some("alice".to_string()),
             environment: Some("local".to_string()),
             impersonated_user_id: None,
         }

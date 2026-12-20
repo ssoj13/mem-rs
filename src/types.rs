@@ -409,8 +409,8 @@ mod tests {
         let actor = ActorContext {
             actor_id: "test-actor".to_string(),
             actor_type: ActorType::Agent,
-            tenant_user_id: Some("user_joss".to_string()),
-            host_user: Some("joss1".to_string()),
+            tenant_user_id: Some("user_alice".to_string()),
+            host_user: Some("alice".to_string()),
             environment: Some("local".to_string()),
             impersonated_user_id: None,
         };
